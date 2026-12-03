@@ -1,0 +1,82 @@
+{
+  "data": {
+    "id": "solana_MoonCatToken111111111111111111111111111111",
+    "type": "token",
+    "attributes": {
+      "holders": [
+        {
+          "address": "HoLder00111111111111111111111111111111",
+          "amount": "14500000",
+          "percentage": 14.5,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder01111111111111111111111111111111",
+          "amount": "8199999",
+          "percentage": 8.2,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder02111111111111111111111111111111",
+          "amount": "6100000",
+          "percentage": 6.1,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder03111111111111111111111111111111",
+          "amount": "4900000",
+          "percentage": 4.9,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder04111111111111111111111111111111",
+          "amount": "4000000",
+          "percentage": 4.0,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder05111111111111111111111111111111",
+          "amount": "3300000",
+          "percentage": 3.3,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder06111111111111111111111111111111",
+          "amount": "2800000",
+          "percentage": 2.8,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder07111111111111111111111111111111",
+          "amount": "2200000",
+          "percentage": 2.2,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder08111111111111111111111111111111",
+          "amount": "1900000",
+          "percentage": 1.9,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder09111111111111111111111111111111",
+          "amount": "1600000",
+          "percentage": 1.6,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder10111111111111111111111111111111",
+          "amount": "1400000",
+          "percentage": 1.4,
+          "is_contract": false
+        },
+        {
+          "address": "HoLder11111111111111111111111111111111",
+          "amount": "1200000",
+          "percentage": 1.2,
+          "is_contract": false
+        }
+      ]
+    }
+  }
+}

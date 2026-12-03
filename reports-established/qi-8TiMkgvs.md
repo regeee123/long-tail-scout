@@ -1,0 +1,58 @@
+# 🟡 Quantum Inu (QI) — WATCH
+
+- **Total score:** 64.7 / 100
+- **Verdict:** WATCH
+- **Why this verdict:** Score 64.7/100 sits in the 45–69 WATCH band: no hard flags, but not enough strength for PROMISING.
+- **Scan source:** Established Solana pools (megafilter screen) (live data)
+- **Token (Solana):** `8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ`
+- **Pool (Solana):** `cb4GFRgEitfu5qtxfRMiqzsaVPwgbD3HEor4cs2jFpn`
+- **Report generated:** 2026-12-03T14:11:08Z
+
+## Cross-checks
+
+- Selection: this pool passed the established-pool screen on the CoinGecko megafilter surface (/onchain/pools/megafilter) — reserve >= $100k, 24h volume >= $10k, pool age >= 24h. The screen selects which pools get audited; it awards no score points.
+
+## On-chain verification (Solana RPC)
+
+*Read directly from the Solana blockchain via JSON-RPC, independent of CoinGecko. Reported signals only — these facts are NOT inputs to the score above.*
+
+- **Mint authority:** revoked (none)
+- **Freeze authority:** revoked (none)
+- **Decimals:** 6
+- **Total supply (on-chain):** 952,614,849.86 QI
+- **Holder cross-check:** On-chain largest-accounts read unavailable, so no holder cross-check was possible.
+- **Partial read:** largest-accounts read failed: Solana RPC HTTP 429 on getTokenLargestAccounts
+- **Provenance:** Solana JSON-RPC `https://api.mainnet-beta.solana.com` · slot 476999391 · read at 2026-12-03T14:10:35Z
+
+## Scoring breakdown
+
+| Rule | Points | Observed | Why |
+|---|---|---|---|
+| Holder concentration | 25.0 / 25 | top-10 holders control 22.6% of supply; largest wallet 5.1% | Concentrated supply can be dumped or used to fake every other metric. Full points at <=25% held by the top 10, zero at >=70%. |
+| Liquidity depth | 9.7 / 20 | pool reserve $123,962 | Reserve depth is the exit door. Full points at >=$250k, zero at <=$5k — below that, ordinary sell orders move the price violently. |
+| Liquidity vs valuation | 10.0 / 10 | reserve is 10.23% of FDV ($1,212,065) | A token valued far above its pool depth has a paper valuation: the exit is a fraction of the headline number. Full points at >=10%, zero at <=1%. |
+| Volume / liquidity turnover | 0.0 / 15 | 24h volume $3,274,195 = 26.41x the reserve; extreme churn relative to depth: consistent with manufactured volume | Turnover compares trading activity with the depth that must absorb it. Both silence and frenzy are penalised; organic discovery sits between. |
+| Pool age | 10.0 / 10 | pool age 1329.4 hours | Time is the cheapest audit: most failed launches die within hours. Full points at >=72h, near zero inside the first hour. |
+| Buy/sell balance (24h) | 10.0 / 10 | 24193 buys vs 20281 sells (54% buys) | Balanced flow (45-65% buys) scores full points. Sell-dominated flow signals distribution; one-sided buy frenzies signal promotion, not demand. |
+| Price stability (24h OHLCV) | 0.0 / 10 | price is 90.5% below its 24h peak | A large fall from the peak means demand or liquidity is already leaving. Full points at <=20% drawdown, zero at >=70%. |
+
+## Data provenance
+
+| Metric | Source endpoint | Fetched at (UTC) |
+|---|---|---|
+| buys_h24 | `/onchain/pools/megafilter?page=1&networks=solana` | 2026-12-03T14:10:09Z |
+| fdv_usd | `/onchain/networks/solana/tokens/8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ` | 2026-12-03T14:10:09Z |
+| holder_count_sampled | `/onchain/networks/solana/tokens/8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ/top_holders` | 2026-12-03T14:10:09Z |
+| market_cap_usd | `/onchain/networks/solana/tokens/8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ` | 2026-12-03T14:10:09Z |
+| max_drawdown_24h_pct | `/onchain/networks/solana/pools/cb4GFRgEitfu5qtxfRMiqzsaVPwgbD3HEor4cs2jFpn/ohlcv/hour?aggregate=1&limit=24` | 2026-12-03T14:10:09Z |
+| pool_created_at | `/onchain/pools/megafilter?page=1&networks=solana` | 2026-12-03T14:10:09Z |
+| price_usd | `/onchain/networks/solana/tokens/8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ` | 2026-12-03T14:10:09Z |
+| reserve_usd | `/onchain/pools/megafilter?page=1&networks=solana` | 2026-12-03T14:10:09Z |
+| sells_h24 | `/onchain/pools/megafilter?page=1&networks=solana` | 2026-12-03T14:10:09Z |
+| top10_pct | `/onchain/networks/solana/tokens/8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ/top_holders` | 2026-12-03T14:10:09Z |
+| top1_pct | `/onchain/networks/solana/tokens/8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ/top_holders` | 2026-12-03T14:10:09Z |
+| total_supply | `/onchain/networks/solana/tokens/8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ` | 2026-12-03T14:10:09Z |
+| volume_h24_usd | `/onchain/pools/megafilter?page=1&networks=solana` | 2026-12-03T14:10:09Z |
+
+---
+Data provided by [CoinGecko API](https://www.coingecko.com/en/api). This report is automated research, not financial advice.

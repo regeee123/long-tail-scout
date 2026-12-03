@@ -1,0 +1,4 @@
+
+## 2026-12-03 ~21:40 WIB — Final frozen verification + FV-01 fix
+
+Final verification (clean-room copy, full ledger: ../FINAL-VERIFY.md) found exactly one open defect: **FV-01 (MINOR)** — README prose (line 224) still called TRUMP a "$3.5M-reserve" token from the superseded pre-fix scan; the committed artifact says $3,735,105 ($3.74M) and the README's own results section already said $3.74M. Fixed: line 224 now reads "$3.74M-reserve"; grep confirms no "$3.5M" remains in any doc and no other stale figures (96.8, 3.55, 3.4M, 95.x) exist in README/TUTORIAL/screenshots docs. Everything else verified clean: clean-room fixture output byte-identical, 106/106 tests, all ledger figures trace, MCP killers return -32602, hygiene sweep zero, submission checklist complete. Tree is frozen-clean for push.

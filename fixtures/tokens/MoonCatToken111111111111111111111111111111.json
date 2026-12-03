@@ -1,0 +1,22 @@
+{
+  "data": {
+    "id": "solana_MoonCatToken111111111111111111111111111111",
+    "type": "token",
+    "attributes": {
+      "address": "MoonCatToken111111111111111111111111111111",
+      "name": "MoonCat",
+      "symbol": "MOONCAT",
+      "decimals": 6,
+      "price_usd": "0.009",
+      "fdv_usd": "900000",
+      "market_cap_usd": "540000",
+      "total_supply": "100000000",
+      "normalized_total_supply": "100000000",
+      "total_reserve_in_usd": "42000",
+      "volume_usd": {
+        "h24": "95000"
+      },
+      "coingecko_coin_id": null
+    }
+  }
+}
