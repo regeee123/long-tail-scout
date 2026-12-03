@@ -36,6 +36,7 @@ Robustness contract:
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -61,14 +62,14 @@ from .scoring import VERDICT_PROMISING
 # User-facing texts (plain language; the bot is the no-install surface)
 # ---------------------------------------------------------------------------
 
-WELCOME_TEXT = """🔍 Long Tail Scout — audit token Solana, langsung di chat.
+WELCOME_TEXT = """🔍 <b>Long Tail Scout</b> — audit token Solana, langsung di chat.
 
 Kirimkan alamat mint (atau pool) token Solana apa pun, dan saya akan mengauditnya saat itu juga: skor 0–100 dari tujuh aturan yang diterbitkan terbuka, hard flag apa pun, plus cek on-chain langsung ke mint-nya (siapa yang masih bisa mencetak token baru, siapa yang bisa membekukan wallet).
 
 Coba langsung — tempel alamat ini (mint OFFICIAL TRUMP):
 6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN
 
-Perintah:
+<b>Perintah:</b>
 • /scan — audit pool Solana terbaru sekarang juga
 • /help — pesan ini
 
@@ -138,30 +139,30 @@ def _fraction(rule: RuleResult) -> float:
     return rule.points / rule.max_points
 
 
-def _first_clause(text: str) -> str:
-    """An observation trimmed to its first sentence or clause.
+def _esc(text: str) -> str:
+    """Escape a dynamic string for Telegram's HTML parse mode.
 
-    The bottom line quotes the start of the engine's observation; the
-    💪/⚠️ lines below it carry the full text, so nothing is lost.
+    Token names, symbols, observations and flag texts are data from
+    the API/chain — a token can literally be named "<b>EVIL</b>" — so
+    every dynamic string is escaped (&, <, >) before it sits next to
+    the reply's own <b> labels. quote=False: only the three markup
+    characters need neutralising in message text.
     """
-    text = " ".join((text or "").split())
-    cut = len(text)
-    for sep in (". ", "; "):
-        idx = text.find(sep)
-        if 0 < idx < cut:
-            cut = idx
-    return text[:cut].rstrip(".")
+    return html.escape(str(text), quote=False)
 
 
-def _nuance_lines(score: ScoreResult) -> list[str]:
-    """Bottom line + strongest/weakest lines for a flag-free verdict.
+def _nuance_sections(score: ScoreResult) -> list[str]:
+    """Bottom-line sections for a flag-free verdict (v3 layout).
 
-    Composed only from this token's own rule results: the strongest
-    and weakest rules by fraction of their maximum, their short
-    labels, and their own observation strings. No boilerplate "why"
-    and no single "top signal" — a warning-shaped weakest rule is
-    labelled weakest, never dressed up as the headline signal of a
-    green verdict.
+    Composed only from this token's own rule results. The 📌 Intinya
+    line orients with short labels + points only — no observation
+    text — and the weakest rule's full observation appears exactly
+    once in the whole reply, in the ⚠️ Lemah bullet, so nothing
+    repeats (the v2 reply quoted the weakest observation's opening in
+    the summary AND in both bullets: the same words up to three
+    times). The strongest bullet is label + points only; a
+    warning-shaped weakest rule is labelled weakest, never dressed up
+    as the headline signal of a green verdict.
     """
     scored = [r for r in score.rules if r.max_points > 0]
     if not scored:
@@ -170,7 +171,7 @@ def _nuance_lines(score: ScoreResult) -> list[str]:
     weakest = min(scored, key=_fraction)
     strong_frac = _fraction(strongest)
     weak_frac = _fraction(weakest)
-    lines: list[str] = []
+    sections: list[str] = []
     if strong_frac == weak_frac:
         # One rule at every rank: there is no strong or weak side to name.
         if strong_frac >= 1.0:
@@ -182,15 +183,22 @@ def _nuance_lines(score: ScoreResult) -> list[str]:
                 f"Semua aturan setara di {strong_frac * 100:.0f}% dari poin "
                 "maksimumnya — tidak ada yang menonjol kuat atau lemah."
             )
-        lines.append(f"📌 Intinya: {bottom}")
+        sections.append(f"<b>📌 Intinya:</b> {bottom}")
     else:
-        lines.append(
-            "📌 Intinya: "
-            f"Terkuat di {_short_label(strongest)}: {_first_clause(strongest.observed)}. "
-            f"Terlemah di {_short_label(weakest)}: {_first_clause(weakest.observed)}."
+        sections.append(
+            "<b>📌 Intinya:</b> "
+            f"Terkuat di {_esc(_short_label(strongest))} "
+            f"{_fmt_points(strongest.points)}/{strongest.max_points:.0f}, "
+            f"terlemah di {_esc(_short_label(weakest))} "
+            f"{_fmt_points(weakest.points)}/{weakest.max_points:.0f}."
         )
-        lines.append(f"💪 Paling kuat: {_short_label(strongest)} — {strongest.observed}")
-        lines.append(f"⚠️ Paling lemah: {_short_label(weakest)} — {weakest.observed}")
+        sections.append(
+            f"💪 Kuat: {_esc(_short_label(strongest))} "
+            f"{_fmt_points(strongest.points)}/{strongest.max_points:.0f}\n"
+            f"⚠️ Lemah: {_esc(_short_label(weakest))} "
+            f"{_fmt_points(weakest.points)}/{weakest.max_points:.0f} — "
+            f"{_esc(weakest.observed)}"
+        )
     if score.verdict == VERDICT_PROMISING:
         weak = sorted(
             (r for r in scored if _fraction(r) < _CAUTION_FRACTION),
@@ -200,46 +208,59 @@ def _nuance_lines(score: ScoreResult) -> list[str]:
             detail = ", ".join(
                 f"{_short_label(r)} {_fmt_points(r.points)}/{r.max_points:.0f}" for r in weak
             )
-            lines.append(
+            sections.append(
                 "⚠️ Catatan: verdict tetap PROMISING dari total skor, tapi ada "
-                f"aturan yang jeblok — {detail}. Baca sebelum percaya."
+                f"aturan yang jeblok — {_esc(detail)}. Baca sebelum percaya."
             )
-    return lines
+    return sections
 
 
 def compose_check_reply(candidate: TokenCandidate, score: ScoreResult) -> str:
-    """The verdict message for one checked token.
+    """The verdict message for one checked token (v3 layout).
 
-    Every figure is read from the check result itself (the same
-    candidate/score pair the CLI and MCP surfaces render): the total,
-    the verbatim hard flags, the strongest/weakest rules, the on-chain
-    badge, and a compact per-rule points summary ("Rincian poin").
-    Hard flags replace the nuance lines entirely — when a flag fired,
-    the flag IS the bottom line. Framing text is Indonesian (the bot's
+    Telegram-native formatting: sections separated by blank lines,
+    sent with HTML parse mode — the header line and the section labels
+    are bold — and the per-rule points as a vertical list under
+    "Rincian poin:", one rule per line, instead of a single wrapped
+    "·"-joined line. Every figure is read from the check result
+    itself (the same candidate/score pair the CLI and MCP surfaces
+    render): the total, the verbatim hard flags, the
+    strongest/weakest rules, the on-chain badge, and the points list.
+    Hard flags replace the nuance sections entirely — when a flag
+    fired, the flag IS the bottom line. Every dynamic string is
+    HTML-escaped (see _esc); framing text is Indonesian (the bot's
     audience); the engine's rule observations are quoted as written.
     """
-    lines = [
-        f"{VERDICT_EMOJI[score.verdict]} {candidate.name} ({candidate.symbol}) — {score.verdict}",
-        f"Score: {score.total:.1f} / 100",
-    ]
+    header = (
+        f"<b>{VERDICT_EMOJI[score.verdict]} {_esc(candidate.name)} "
+        f"({_esc(candidate.symbol)}) — {score.verdict}</b>\n"
+        f"Score: {score.total:.1f} / 100"
+    )
+    sections = [header]
     if score.hard_flags:
-        lines.append("⛔ Hard flags:")
-        lines += [f"• {flag}" for flag in score.hard_flags]
+        flags = ["⛔ Hard flags:"]
+        flags += [f"• {_esc(flag)}" for flag in score.hard_flags]
+        sections.append("\n".join(flags))
     else:
-        lines += _nuance_lines(score)
+        sections += _nuance_sections(score)
     oc = candidate.onchain
     if oc is not None:
         if oc.available:
-            lines.append(f"⛓ On-chain (Solana RPC): {oc.index_badge()}")
+            sections.append(f"⛓ On-chain (Solana RPC): {_esc(oc.index_badge())}")
         else:
-            lines.append(f"⛓ On-chain (Solana RPC): tidak tersedia — {oc.error}")
-    fields = " · ".join(
-        f"{_short_label(rule)} {_fmt_points(rule.points)}/{rule.max_points:.0f}"
+            sections.append(
+                f"⛓ On-chain (Solana RPC): tidak tersedia — {_esc(oc.error)}"
+            )
+    rincian = ["<b>Rincian poin:</b>"]
+    rincian += [
+        f"{_esc(_short_label(rule))} {_fmt_points(rule.points)}/{rule.max_points:.0f}"
         for rule in score.rules
+    ]
+    sections.append("\n".join(rincian))
+    sections.append(
+        "Data provided by CoinGecko API. Automated research, not financial advice."
     )
-    lines.append(f"Rincian poin: {fields}")
-    lines.append("Data provided by CoinGecko API. Automated research, not financial advice.")
-    return "\n".join(lines)
+    return "\n\n".join(sections)
 
 
 def compose_scan_reply(
@@ -248,9 +269,13 @@ def compose_scan_reply(
     """The /scan reply: the watch brief, or the all-AVOID line.
 
     Reuses notify.compose_brief unchanged, so a /scan answer and a
-    watch-mode brief for the same scan are the same text. When the
-    brief is empty (nothing worth sending), the reply says so with the
-    scan size and its top score — both read from the results.
+    watch-mode brief for the same scan are the same text, sent as
+    plain text (no parse mode): the brief is a shared log/digest
+    format whose token names are unescaped data, so HTML escaping
+    stays a check-reply concern only. The brief already separates its
+    sections with blank lines. When the brief is empty (nothing worth
+    sending), the reply says so with the scan size and its top score —
+    both read from the results.
     """
     brief = compose_brief(reports, source_label=source_label, when=when)
     if brief is not None:
@@ -510,7 +535,7 @@ class TelegramBot:
         if stripped.startswith("/"):
             command = stripped.split()[0].split("@")[0].lower()
             if command in ("/start", "/help"):
-                self.send_message(chat_id, WELCOME_TEXT)
+                self.send_message(chat_id, WELCOME_TEXT, html=True)
             elif command == "/scan":
                 self._do_scan(chat_id)
             else:
@@ -522,16 +547,28 @@ class TelegramBot:
             return
         self._do_check(chat_id, address)
 
-    def send_message(self, chat_id: int, text: str) -> bool:
-        """Best-effort reply. Returns False (logged, redacted) on failure."""
+    def send_message(self, chat_id: int, text: str, *, html: bool = False) -> bool:
+        """Best-effort reply. Returns False (logged, redacted) on failure.
+
+        html=True sends with Telegram's HTML parse mode and is used
+        ONLY for texts this module composed and escaped itself (the
+        welcome and the check reply). Everything else — the /scan
+        brief, errors, redirects, cooldown notes — goes as plain text,
+        exactly like notify's sends, so unescaped dynamic text can
+        never be parsed as markup.
+        """
         if len(text) > TELEGRAM_MAX_CHARS:
             cut = text.rfind("\n", 0, TELEGRAM_MAX_CHARS - 1)
             text = text[: cut if cut > 0 else TELEGRAM_MAX_CHARS - 1] + "…"
+        payload = {
+            "chat_id": chat_id,
+            "text": text,
+            "disable_web_page_preview": True,
+        }
+        if html:
+            payload["parse_mode"] = "HTML"
         try:
-            self._api.call(
-                "sendMessage",
-                {"chat_id": chat_id, "text": text, "disable_web_page_preview": True},
-            )
+            self._api.call("sendMessage", payload)
             return True
         except Exception as exc:
             LOGGER.warn(
@@ -580,7 +617,7 @@ class TelegramBot:
                 chat_id, "⚠️ Ada yang salah saat mengaudit alamat itu — coba lagi ya."
             )
             return
-        self.send_message(chat_id, compose_check_reply(candidate, score))
+        self.send_message(chat_id, compose_check_reply(candidate, score), html=True)
 
     def _do_scan(self, chat_id: int) -> None:
         wait = self._cooldown_gate(chat_id)

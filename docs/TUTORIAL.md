@@ -407,8 +407,9 @@ runs the Scout as a Telegram bot, using it is just a chat.
 2. Paste any Solana token mint (or pool) address — bare, or inside a
    sentence; the bot finds the address in your message.
 3. Read the verdict that comes back: score, a plain-language bottom
-   line, hard flags, the on-chain line, and the per-rule points in one
-   compact summary. Replies are in Indonesian (the bot's audience);
+   line, hard flags, the on-chain line, and the per-rule points as a
+   short list, one rule per line, with blank lines between sections.
+   Replies are in Indonesian (the bot's audience);
    the scoring engine's rule observations are quoted exactly as the
    engine writes them.
 
@@ -428,24 +429,39 @@ as the market moves) — the reply is:
 ```
 🔴 OFFICIAL TRUMP (TRUMP) — AVOID
 Score: 65.0 / 100
+
 ⛔ Hard flags:
 • Single wallet holds 70.6% of supply (>= 50%): one actor can end this market at will.
+
 ⛓ On-chain (Solana RPC): mint revoked · freeze revoked
-Rincian poin: Holder 0/25 · Likuiditas 20/20 · Likuiditas vs valuasi 0/10 · Aktivitas volume 15/15 · Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 10/10
+
+Rincian poin:
+Holder 0/25
+Likuiditas 20/20
+Likuiditas vs valuasi 0/10
+Aktivitas volume 15/15
+Umur pool 10/10
+Beli vs jual 10/10
+Stabilitas harga 10/10
+
 Data provided by CoinGecko API. Automated research, not financial advice.
 ```
 
-The same verdict, the same flag, the same receipts as the full report
-— compressed to a chat message. The "Rincian poin" (points breakdown)
-line is the whole scoring breakdown, rule by rule, under short plain
-labels. When a token carries hard flags, the flags are the headline
-and nothing competes with them. Without flags, the reply instead
-leads with 📌 Intinya — a bottom line naming the strongest and the
-weakest rule, each with its own observed value — followed by the two
-rules spelled out (💪 Paling kuat / ⚠️ Paling lemah), and, whenever a
-PROMISING verdict hides a rule scoring under 20% of its maximum, an
-explicit ⚠️ Catatan caution naming those rules: a green total must
-never dress a warning-shaped zero up as good news.
+(Shown as it renders in Telegram; the header and the section labels
+arrive bold.) The same verdict, the same flag, the same receipts as
+the full report — compressed to a chat message whose sections are
+separated by blank lines. "Rincian poin" (points breakdown) is the
+whole scoring breakdown as a vertical list, one rule per line, under
+short plain labels. When a token carries hard flags, the flags are
+the headline and nothing competes with them. Without flags, the
+reply instead leads with 📌 Intinya — a one-line orientation naming
+the strongest and the weakest rule with their points — followed by
+the pair spelled out (💪 Kuat with label + points; ⚠️ Lemah with
+label + points + the weakest rule's full observation, which appears
+exactly once in the reply), and, whenever a PROMISING verdict hides
+a rule scoring under 20% of its maximum, an explicit ⚠️ Catatan
+caution naming those rules: a green total must never dress a
+warning-shaped zero up as good news.
 
 ### As an operator: putting a bot online
 

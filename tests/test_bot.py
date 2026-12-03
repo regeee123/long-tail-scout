@@ -152,23 +152,32 @@ class ComposeReplyTests(_BotTestCase):
         adapter = build_adapter("fixture", config, FIXTURES)
         candidate, score = check_candidate(adapter, SOLPUP_MINT)
         reply = compose_check_reply(candidate, score)
-        self.assertIn("SolPup (SOLPUP) — PROMISING", reply)
+        self.assertIn("<b>🟢 SolPup (SOLPUP) — PROMISING</b>", reply)
         self.assertIn("Score: 100.0 / 100", reply)
         # SOLPUP scores full points on every rule, so the bottom line
         # says exactly that — no strongest/weakest theatre, no caution.
         self.assertIn(
-            "📌 Intinya: Semua aturan meraih poin penuh — "
+            "<b>📌 Intinya:</b> Semua aturan meraih poin penuh — "
             "tidak ada sisi lemah yang menonjol.",
             reply,
         )
         self.assertNotIn("Catatan:", reply)
-        # The points summary uses the short plain labels, not rule titles.
+        # Sections breathe: a blank line separates header from Intinya.
+        self.assertIn("Score: 100.0 / 100\n\n<b>📌 Intinya:</b>", reply)
+        # The points list is vertical — one rule per line under a bold
+        # heading, short plain labels, no "·"-joined mega-line.
         self.assertIn(
-            "Rincian poin: Holder 25/25 · Likuiditas 20/20 · "
-            "Likuiditas vs valuasi 10/10 · Aktivitas volume 15/15 · "
-            "Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 10/10",
+            "<b>Rincian poin:</b>\n"
+            "Holder 25/25\n"
+            "Likuiditas 20/20\n"
+            "Likuiditas vs valuasi 10/10\n"
+            "Aktivitas volume 15/15\n"
+            "Umur pool 10/10\n"
+            "Beli vs jual 10/10\n"
+            "Stabilitas harga 10/10",
             reply,
         )
+        self.assertNotIn("Holder 25/25 ·", reply)
         # The old incoherent lines are gone from bot replies.
         self.assertNotIn("Top signal", reply)
         self.assertNotIn("Why:", reply)
@@ -214,23 +223,33 @@ class ComposeReplyTests(_BotTestCase):
             ],
         )
         reply = compose_check_reply(candidate, score)
-        self.assertIn("OFFICIAL TRUMP (TRUMP) — AVOID", reply)
+        self.assertIn("<b>🔴 OFFICIAL TRUMP (TRUMP) — AVOID</b>", reply)
         self.assertIn("Score: 65.0 / 100", reply)
+        # The flag text is verbatim in content; on the wire it is
+        # HTML-escaped (">=" → "&gt;=") because the reply is sent with
+        # HTML parse mode — Telegram renders it back as ">=".
         self.assertIn(
-            "Single wallet holds 70.6% of supply (>= 50%): "
+            "Single wallet holds 70.6% of supply (&gt;= 50%): "
             "one actor can end this market at will.",
             reply,
         )
-        # Hard flags are the headline: the nuance lines step aside.
+        # Hard flags are the headline: the nuance sections step aside,
+        # and a blank line separates the header from the flag block.
+        self.assertIn("Score: 65.0 / 100\n\n⛔ Hard flags:", reply)
         self.assertNotIn("📌 Intinya:", reply)
-        self.assertNotIn("Paling kuat", reply)
-        self.assertNotIn("Paling lemah", reply)
+        self.assertNotIn("💪 Kuat", reply)
+        self.assertNotIn("⚠️ Lemah", reply)
         self.assertNotIn("Top signal", reply)
         self.assertIn("mint revoked · freeze revoked", reply)
         self.assertIn(
-            "Rincian poin: Holder 0/25 · Likuiditas 20/20 · "
-            "Likuiditas vs valuasi 0/10 · Aktivitas volume 15/15 · "
-            "Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 10/10",
+            "<b>Rincian poin:</b>\n"
+            "Holder 0/25\n"
+            "Likuiditas 20/20\n"
+            "Likuiditas vs valuasi 0/10\n"
+            "Aktivitas volume 15/15\n"
+            "Umur pool 10/10\n"
+            "Beli vs jual 10/10\n"
+            "Stabilitas harga 10/10",
             reply,
         )
 
@@ -278,16 +297,31 @@ class ComposeReplyTests(_BotTestCase):
             ],
         )
         reply = compose_check_reply(candidate, score)
-        self.assertIn("🟢 STONK (STONK) — PROMISING", reply)
+        self.assertIn("<b>🟢 STONK (STONK) — PROMISING</b>", reply)
         self.assertIn("Score: 73.2 / 100", reply)
         # The warning is labelled weakest — with its full text — and is
         # never again dressed up as the headline signal of a green verdict.
-        self.assertIn(f"⚠️ Paling lemah: Aktivitas volume — {turnover_observed}", reply)
+        self.assertIn(f"⚠️ Lemah: Aktivitas volume 0/15 — {turnover_observed}", reply)
         self.assertNotIn("Top signal", reply)
-        self.assertIn("💪 Paling kuat: Holder —", reply)
-        # The bottom line names both ends, strongest first.
-        self.assertIn("📌 Intinya: Terkuat di Holder:", reply)
-        self.assertIn("Terlemah di Aktivitas volume:", reply)
+        self.assertIn("💪 Kuat: Holder 25/25", reply)
+        # The bottom line orients with labels + points only — no
+        # observation text — strongest first.
+        self.assertIn(
+            "<b>📌 Intinya:</b> Terkuat di Holder 25/25, "
+            "terlemah di Aktivitas volume 0/15.",
+            reply,
+        )
+        # No repetition: the weakest rule's full observation occurs
+        # exactly once in the whole reply (v2 quoted its opening three
+        # times), and the strongest rule's observation not at all.
+        self.assertEqual(reply.count(turnover_observed), 1)
+        self.assertNotIn("largest wallet 4.0%", reply)
+        # Sections breathe: blank lines between header, Intinya, the
+        # 💪/⚠️ block, the caution, and the points list.
+        self.assertIn("Score: 73.2 / 100\n\n<b>📌 Intinya:</b>", reply)
+        self.assertIn("0/15.\n\n💪 Kuat:", reply)
+        self.assertIn("manufactured volume\n\n⚠️ Catatan:", reply)
+        self.assertIn("\n\n<b>Rincian poin:</b>\n", reply)
         # Both sub-20% rules are named in the caution line, worst first.
         self.assertIn(
             "⚠️ Catatan: verdict tetap PROMISING dari total skor, tapi ada "
@@ -296,12 +330,44 @@ class ComposeReplyTests(_BotTestCase):
             reply,
         )
         self.assertIn("mint revoked · freeze revoked", reply)
+        # The points list is vertical, one rule per line.
         self.assertIn(
-            "Rincian poin: Holder 25/25 · Likuiditas 20/20 · "
-            "Likuiditas vs valuasi 0.3/10 · Aktivitas volume 0/15 · "
-            "Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 7.9/10",
+            "<b>Rincian poin:</b>\n"
+            "Holder 25/25\n"
+            "Likuiditas 20/20\n"
+            "Likuiditas vs valuasi 0.3/10\n"
+            "Aktivitas volume 0/15\n"
+            "Umur pool 10/10\n"
+            "Beli vs jual 10/10\n"
+            "Stabilitas harga 7.9/10",
             reply,
         )
+        self.assertNotIn("Holder 25/25 ·", reply)
+
+    def test_check_reply_escapes_a_hostile_token_name(self):
+        # Token names are attacker-controlled data from the API: markup
+        # inside a name must reach Telegram as inert text, never as
+        # formatting — while the reply's own <b> labels stay real.
+        candidate = TokenCandidate(
+            token_address=SOLPUP_MINT, pool_address="Pool",
+            name="<b>EVIL</b> & <script>", symbol="EV<L",
+            onchain=None,
+        )
+        score = ScoreResult(total=10.0, verdict="AVOID", rules=[], hard_flags=[])
+        reply = compose_check_reply(candidate, score)
+        self.assertIn("&lt;b&gt;EVIL&lt;/b&gt; &amp; &lt;script&gt;", reply)
+        self.assertIn("EV&lt;L", reply)
+        self.assertNotIn("<b>EVIL</b>", reply)
+        self.assertNotIn("<script>", reply)
+        self.assertTrue(reply.startswith("<b>🔴 "))
+        # The send declares HTML parse mode, so Telegram renders the
+        # reply's own markup and shows the escaped name as plain text.
+        transport = _FakeTelegram()
+        bot = self._bot(transport)
+        self.assertTrue(bot.send_message(CHAT, reply, html=True))
+        payload = transport.sent[0]
+        self.assertEqual(payload["parse_mode"], "HTML")
+        self.assertIn("&lt;script&gt;", payload["text"])
 
     def test_scan_reply_all_avoid_line(self):
         def report(total):
@@ -387,6 +453,10 @@ class UpdateHandlingTests(_BotTestCase):
         self.assertIn("Long Tail Scout — watch brief", texts[0])
         self.assertIn("SolPup (SOLPUP) — 100.0", texts[0])
         self.assertIn("Scanned 3 · 1 PROMISING · 1 WATCH · 1 AVOID", texts[0])
+        # The brief is a shared plain-text format (notify sends it
+        # too): the bot sends it with NO parse mode, so unescaped
+        # token names in it can never be parsed as markup.
+        self.assertNotIn("parse_mode", transport.sent[0])
 
 
 class CooldownAndAllowlistTests(_BotTestCase):
@@ -586,10 +656,12 @@ class BuildBotTests(_BotTestCase):
         self.assertEqual(len(texts), 2)
         self.assertEqual(texts[0], WELCOME_TEXT)
         self.assertIn("SolPup (SOLPUP) — PROMISING", texts[1])
-        # Payloads are plain text (no parse_mode) with previews disabled,
-        # exactly like notify's briefs.
+        # The welcome and the check reply are composed + escaped by
+        # the bot itself, so both go out with HTML parse mode (their
+        # <b> labels render bold); previews stay disabled and the
+        # Telegram size limit is respected.
         for payload in transport.sent:
-            self.assertNotIn("parse_mode", payload)
+            self.assertEqual(payload["parse_mode"], "HTML")
             self.assertTrue(payload["disable_web_page_preview"])
             self.assertLessEqual(len(payload["text"]), 4096)
 

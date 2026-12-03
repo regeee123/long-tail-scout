@@ -223,7 +223,9 @@ use the Scout — no clone, no terminal, no Python.
   message: score, a plain-language bottom line (📌 Intinya) naming
   the strongest and weakest rules — with an explicit caution when a
   PROMISING verdict hides a near-zero rule — hard flags verbatim, the
-  on-chain verification line, and a compact per-rule points summary.
+  on-chain verification line, and a per-rule points list (one rule
+  per line; sections separated by blank lines, header and labels
+  bold, token names HTML-escaped).
   Chat replies are in Indonesian; the engine's rule observations are
   quoted as written.
 - `/scan` → a fresh newest-pools scan, answered with the same brief
@@ -333,7 +335,7 @@ docs/sample-output/       a committed fixture-mode run, readable without running
 python3 -m unittest discover -s tests
 ```
 
-131 tests: scoring rules and verdict caps, fixture adapter assembly and
+132 tests: scoring rules and verdict caps, fixture adapter assembly and
 provenance, the established screen (selection, provenance, CLI end-to-end),
 report grounding/attribution, report-folder snapshot hygiene, HTTP
 retry/cache/rate-limit behaviour, the check command, the MCP server,
@@ -351,7 +353,7 @@ nothing-worth-sending gate, env config gating, bounded-retry failure
 isolation, bot-token redaction from logs), the Telegram bot (update
 parsing and address detection, /start + /help, check replies traced to
 the fixture result and to the committed TRUMP sample, the PROMISING-
-with-a-zero-rule caution regression, /scan briefs,
+with-a-zero-rule caution regression, hostile-name HTML escaping, /scan briefs,
 per-chat cooldown, allowlist accept/reject, malformed-update
 isolation, bot-token redaction, clean shutdown), and
 an end-to-end CLI smoke test (fixture scan + the live-mode missing-key
