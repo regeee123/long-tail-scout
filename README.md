@@ -8,6 +8,8 @@ verification, and a receipt for every number. No LLM guesses, no black box —
 if a verdict can't be re-derived by hand from the evidence in its own
 report, it doesn't ship.*
 
+**Live demo:** [regeee123.github.io/long-tail-scout](https://regeee123.github.io/long-tail-scout/) — a real established-pool scan; every token in the table links to its full report.
+
 Dozens of new Solana pools open every hour, and most new tokens are dead,
 illiquid, or controlled by a handful of wallets within days. Checking one by
 hand means opening five tabs and reading holder lists, pool reserves and
