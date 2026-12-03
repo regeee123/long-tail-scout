@@ -10,6 +10,8 @@ report, it doesn't ship.*
 
 **Live demo:** [regeee123.github.io/long-tail-scout](https://regeee123.github.io/long-tail-scout/) — a real established-pool scan; every token in the table links to its full report.
 
+**Use it without installing anything:** the Scout also runs as a Telegram bot — open the bot, paste any Solana token address, and the verdict comes back as a chat message (see [Telegram bot](#telegram-bot)).
+
 Dozens of new Solana pools open every hour, and most new tokens are dead,
 illiquid, or controlled by a handful of wallets within days. Checking one by
 hand means opening five tabs and reading holder lists, pool reserves and
@@ -121,7 +123,7 @@ python3 scout.py scan --mode fixture
 #    reports/index.html  (dashboard)  + one report per token
 ```
 
-> New to the Scout? The [step-by-step tutorial](docs/TUTORIAL.md) walks through every command, teaches you to read a report (with the TRUMP hard-flag case as the worked example), and covers watch mode, MCP, and troubleshooting.
+> New to the Scout? The [step-by-step tutorial](docs/TUTORIAL.md) walks through every command, teaches you to read a report (with the TRUMP hard-flag case as the worked example), and covers watch mode, MCP, the Telegram bot, and troubleshooting.
 
 ### Live mode
 
@@ -210,6 +212,37 @@ run the same shared pipeline (`agent.check_candidate`), so the surfaces
 cannot drift. A self-test that spawns the server and calls `check_token`
 lives in `tests/test_mcp.py`.
 
+## Telegram bot
+
+The third surface is the one with no install at all: `scout.py bot`
+runs a long-polling Telegram bot, so anyone who can open Telegram can
+use the Scout — no clone, no terminal, no Python.
+
+- Paste any Solana token mint (or pool) address → the bot runs the
+  same `check` pipeline and replies with the verdict as a chat
+  message: score, the plain-language why, hard flags verbatim, the
+  on-chain verification line, and a compact per-rule points summary.
+- `/scan` → a fresh newest-pools scan, answered with the same brief
+  watch mode posts.
+- `/start` and `/help` explain the bot in plain language, with a
+  worked example address to try.
+
+```bash
+SCOUT_TELEGRAM_BOT_TOKEN=... python3 scout.py bot --mode live
+```
+
+Operator notes: the token comes from [@BotFather](https://t.me/BotFather)
+and is read from the environment only (never logged — failure reasons
+are redacted before logging, exactly as in `notify.py`). Long polling
+needs no webhook, public port, or domain. Requests are served one at a
+time with a per-chat cooldown (10 s), and
+`SCOUT_TELEGRAM_ALLOWED_CHATS` can restrict the bot to listed chat
+ids — left unset, the bot is open to anyone who finds it, and every
+check spends the operator's CoinGecko quota (see `.env.example`).
+`--mode fixture` runs the identical bot logic offline against the
+fixture data — that is the tested demo path. See
+`src/long_tail_scout/bot.py`.
+
 ## Two scan sources, one rule set
 
 `--source` chooses the population a scan audits:
@@ -271,12 +304,13 @@ agent never estimates a number it did not receive.
 ```
 scout.py                  zero-install entry point
 src/long_tail_scout/
-  cli.py                  scan / watch / check / mcp commands
+  cli.py                  scan / watch / check / mcp / bot commands
   agent.py                scan orchestration, single-token check, autonomous loop
   coingecko.py            the ONLY module that talks to CoinGecko (live + fixture backends)
   solana_rpc.py           direct Solana JSON-RPC reads (mint authorities, supply, largest accounts)
   mcp_server.py           MCP server over stdio: scan_new_pools / scan_established / check_token
   notify.py               Telegram brief delivery for watch mode (Bot API, env-configured, failure-isolated)
+  bot.py                  Telegram bot surface: long-polling chat front-end (paste an address, get the verdict)
   http_client.py          rate limiter, retry/backoff, TTL cache
   scoring.py              the published rule set (pure functions)
   report.py               Markdown + HTML reports, provenance, attribution
@@ -295,7 +329,7 @@ docs/sample-output/       a committed fixture-mode run, readable without running
 python3 -m unittest discover -s tests
 ```
 
-106 tests: scoring rules and verdict caps, fixture adapter assembly and
+130 tests: scoring rules and verdict caps, fixture adapter assembly and
 provenance, the established screen (selection, provenance, CLI end-to-end),
 report grounding/attribution, report-folder snapshot hygiene, HTTP
 retry/cache/rate-limit behaviour, the check command, the MCP server,
@@ -310,7 +344,11 @@ validation, clean exit-2 output-path errors, RPC cross-check plausibility
 bounds, I/O-free signal handling, explicit empty-address rejection),
 Telegram brief delivery (composition from real scan results, the
 nothing-worth-sending gate, env config gating, bounded-retry failure
-isolation, bot-token redaction from logs), and
+isolation, bot-token redaction from logs), the Telegram bot (update
+parsing and address detection, /start + /help, check replies traced to
+the fixture result and to the committed TRUMP sample, /scan briefs,
+per-chat cooldown, allowlist accept/reject, malformed-update
+isolation, bot-token redaction, clean shutdown), and
 an end-to-end CLI smoke test (fixture scan + the live-mode missing-key
 error).
 

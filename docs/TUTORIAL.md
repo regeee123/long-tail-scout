@@ -17,7 +17,8 @@ came from.
 
 It is for Solana traders and researchers who screen new launches (or
 re-check established pools) and want a fast, evidence-backed first pass —
-and for agent builders who want that screening as a callable tool (§8).
+and for agent builders who want that screening as a callable tool (§8) —
+or as a Telegram bot anyone can simply talk to (§9).
 
 ## 2. Install
 
@@ -37,7 +38,7 @@ cp .env.example .env      # then paste your CoinGecko API key into .env
 ```
 
 `.env` is git-ignored; never commit a real key. Every setting in that file
-is explained in §9.
+is explained in §10.
 
 ## 3. Quickstart — your first scan (offline, 1 minute)
 
@@ -49,7 +50,7 @@ python3 scout.py scan --mode fixture
 ```
 
 The Scout prints structured JSON log lines while it works (one per event;
-see §10), then a human summary. The real terminal output ends with:
+see §11), then a human summary. The real terminal output ends with:
 
 ```
 PROMISING 100.0  SOLPUP     -> reports/solpup-SoLPupTo.html
@@ -151,7 +152,7 @@ plus an `index.html` and `watchlist.md` for the one token) and prints the
 verdict, any hard flag, and a one-line on-chain summary to the terminal.
 It works in fixture mode too — try it offline with the SOLPUP fixture mint
 `SoLPupToken1111111111111111111111111111111`. An address the Scout cannot
-resolve exits with code 2 and an explanatory error (see §10).
+resolve exits with code 2 and an explanatory error (see §11).
 
 ## 6. Reading a report
 
@@ -227,7 +228,7 @@ the largest-accounts call hard. When that happens the section says so —
 e.g. *"Holder cross-check: On-chain largest-accounts read unavailable…"*
 plus a *"Partial read"* line explaining the rate limit — instead of
 guessing. The authority and supply reads usually still succeed. A
-dedicated RPC endpoint (`SOLANA_RPC_URL`, §9) removes the limit. In
+dedicated RPC endpoint (`SOLANA_RPC_URL`, §10) removes the limit. In
 fixture mode the whole section reads "skipped in fixture mode", because
 offline synthetic data makes no network reads.
 
@@ -393,7 +394,86 @@ receipt a human reads. Verified shape (fixture SOLPUP): `score: 100.0`,
 `verdict: "PROMISING"`, `hard_flags: []`. Server logs go to **stderr**
 in MCP mode, so stdout carries only protocol frames.
 
-## 9. Configuration reference
+## 9. Use Scout in Telegram (no install)
+
+Everything so far assumed a terminal. This surface doesn't: if someone
+runs the Scout as a Telegram bot, using it is just a chat.
+
+### As a user: three steps
+
+1. Open the bot in Telegram (the operator gives you its @username) and
+   send `/start`. The bot explains itself and suggests a first address
+   to try.
+2. Paste any Solana token mint (or pool) address — bare, or inside a
+   sentence; the bot finds the address in your message.
+3. Read the verdict that comes back: score, why, hard flags, the
+   on-chain line, and the per-rule points in one compact summary.
+
+`/scan` runs a fresh newest-pools scan and answers with the same brief
+watch mode posts (§7). Anything that isn't an address or a known
+command gets a one-line pointer back to those two things. Requests are
+served one at a time, with a short per-chat cooldown (10 s by
+default) — a check spends real API calls, so the bot paces them.
+
+### Worked example: TRUMP in chat
+
+Paste the OFFICIAL TRUMP mint,
+`6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN`, and — for the
+committed sample's figures (§6; a live reply today may differ slightly
+as the market moves) — the reply is:
+
+```
+🔴 OFFICIAL TRUMP (TRUMP) — AVOID
+Score: 65.0 / 100
+Why: Score 65.0/100, but capped at AVOID by 1 hard flag(s) — a hard flag overrides points.
+⛔ Hard flags:
+• Single wallet holds 70.6% of supply (>= 50%): one actor can end this market at will.
+⛓ On-chain (Solana RPC): mint revoked · freeze revoked
+Full report fields: Holder concentration 0/25 · Liquidity depth 20/20 · Liquidity vs valuation 0/10 · Volume / liquidity turnover 15/15 · Pool age 10/10 · Buy/sell balance (24h) 10/10 · Price stability (24h OHLCV) 10/10
+Data provided by CoinGecko API. Automated research, not financial advice.
+```
+
+The same verdict, the same flag, the same receipts as the full report
+— compressed to a chat message. The "Full report fields" line is the
+whole scoring breakdown, rule by rule.
+
+### As an operator: putting a bot online
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its
+   token.
+2. Set the token (and, for live mode, your CoinGecko key) in the
+   environment or `.env`:
+
+```bash
+SCOUT_TELEGRAM_BOT_TOKEN=<your bot token>
+COINGECKO_API_KEY=<your key>          # live mode only
+```
+
+3. Optionally restrict who may use the bot:
+
+```bash
+SCOUT_TELEGRAM_ALLOWED_CHATS=123456789,-1001234567890
+```
+
+   Leave it unset and the bot is **open**: anyone who finds it can run
+   checks against your CoinGecko quota (the client still self-limits
+   to 400 RPM and the per-chat cooldown applies, but the quota is
+   yours). Set it for anything beyond a public demo.
+4. Run it on any always-on host:
+
+```bash
+python3 scout.py bot --mode live
+```
+
+The bot long-polls Telegram — no public webhook, port, or domain is
+needed — and shuts down cleanly on SIGTERM. The same token also powers
+watch-mode briefs (§7) if you set `SCOUT_TELEGRAM_CHAT_ID`. Offline,
+`python3 scout.py bot --mode fixture` runs the identical bot logic
+against the synthetic fixture data — that is how it is tested — and
+the on-chain line then honestly reads "unavailable — skipped in
+fixture mode".
+
+## 10. Configuration reference
 
 All configuration is environment variables (or a local `.env` copied
 from `.env.example`). Flags like `--report-dir` and `--limit` override
@@ -411,10 +491,11 @@ the matching variable for a single run.
 | `SCOUT_RATE_LIMIT_RPM` | Client-side request ceiling in requests/minute (default 400; the Analyst ceiling is 500). Lower it if you share a key. |
 | `SOLANA_RPC_URL` | Solana JSON-RPC endpoint for the on-chain verification reads (default: the public mainnet endpoint). A dedicated endpoint removes the public rate limits. |
 | `SCOUT_ONCHAIN_VERIFY` | Set to `off` to disable the Solana RPC verification layer entirely (reports then show it as disabled). |
-| `SCOUT_TELEGRAM_BOT_TOKEN` | Bot token (from @BotFather) for watch-mode Telegram briefs. Delivery is off unless this **and** the chat id are both set. The token is read from the environment only and never logged. |
+| `SCOUT_TELEGRAM_BOT_TOKEN` | Bot token (from @BotFather). Powers watch-mode Telegram briefs (delivery is off unless this **and** the chat id are both set) **and** the Telegram bot of §9, where it is required. The token is read from the environment only and never logged. |
 | `SCOUT_TELEGRAM_CHAT_ID` | The Telegram chat (or group/channel) id that watch-mode briefs are posted to. |
+| `SCOUT_TELEGRAM_ALLOWED_CHATS` | Optional allowlist for the Telegram bot (§9): comma-separated chat ids allowed to use it. Unset = the bot answers anyone who finds it, and every check spends your CoinGecko quota. |
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 **Live mode refuses to start.**
 Exit code 2, with this exact message:
@@ -426,7 +507,7 @@ error: Live mode needs COINGECKO_API_KEY. Copy .env.example to .env and fill in 
 Do what it says: `cp .env.example .env`, paste your key, and make sure
 `COINGECKO_KEY_KIND` matches your key type (`demo` vs `pro` — a mismatch
 is the most common cause of auth errors once a key *is* set; Pro keys
-also need the Pro base URL, §9).
+also need the Pro base URL, §10).
 
 **`check` says it cannot resolve my address.**
 Exit code 2 with an explanatory error. In fixture mode only the three
@@ -465,7 +546,7 @@ certainly looking at live-mode output (real data, which moves) or at a
 stale report folder from an earlier run — re-run with an explicit
 `--report-dir` to a fresh folder and compare again.
 
-## 11. Honest limits
+## 12. Honest limits
 
 > - **PROMISING is not a buy signal.** It means "passed this published
 >   rule screen at this moment" — a triage result that earns a token

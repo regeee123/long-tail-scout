@@ -6,6 +6,7 @@ Usage:
   python -m long_tail_scout.cli watch --mode live   [--interval 900]
   python -m long_tail_scout.cli check <mint-address> [--mode live]
   python -m long_tail_scout.cli mcp [--mode live]
+  python -m long_tail_scout.cli bot [--mode live]
 
 `scan` runs one due-diligence pass and exits. `watch` runs the autonomous
 loop. `check` runs the full pipeline for ONE token (a mint or pool
@@ -26,6 +27,13 @@ can call scan_new_pools / scan_established / check_token. See mcp_server.py.
 finds something worth sending (a PROMISING/WATCH verdict or a hard-flag
 catch). Delivery needs SCOUT_TELEGRAM_BOT_TOKEN + SCOUT_TELEGRAM_CHAT_ID
 in the environment; their presence alone also enables it. See notify.py.
+
+`bot` runs the zero-install surface: a long-polling Telegram bot. Anyone
+can paste a token address into the chat and get the `check` verdict back
+as a message; `/scan` answers with the watch brief. It needs
+SCOUT_TELEGRAM_BOT_TOKEN (plus the CoinGecko key in live mode);
+SCOUT_TELEGRAM_ALLOWED_CHATS optionally restricts who may use it.
+Fixture mode is the offline demo path. See bot.py.
 """
 
 from __future__ import annotations
@@ -88,6 +96,12 @@ def main(argv: list[str] | None = None) -> int:
     pm.add_argument("--mode", choices=("fixture", "live"), default="fixture")
     pm.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
 
+    pb = sub.add_parser(
+        "bot", help="run as a Telegram bot (paste an address, get the verdict)"
+    )
+    pb.add_argument("--mode", choices=("fixture", "live"), default="fixture")
+    pb.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURES)
+
     args = parser.parse_args(argv)
     limit = getattr(args, "limit", None)
     if limit is not None and not LIMIT_MIN <= limit <= LIMIT_MAX:
@@ -118,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
 
             return run_server(args.mode, config, args.fixtures)
         adapter = build_adapter(args.mode, config, args.fixtures)
+        if args.command == "bot":
+            from .bot import build_bot, run_bot
+
+            return run_bot(build_bot(adapter, config))
         if args.command == "scan":
             reports = run_scan(adapter, config, source=args.source)
             for report in reports:

@@ -1,0 +1,508 @@
+"""Telegram bot tests — scripted transport, never the network.
+
+No test in this file can reach api.telegram.org: every bot is built
+with an injected fake transport, and the one subprocess test only
+proves the missing-token configuration error (which is raised before
+any polling could start).
+"""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from long_tail_scout import bot as bot_module  # noqa: E402
+from long_tail_scout.agent import build_adapter, check_candidate  # noqa: E402
+from long_tail_scout.bot import (  # noqa: E402
+    REDIRECT_TEXT,
+    WELCOME_TEXT,
+    BotError,
+    TelegramBot,
+    build_bot,
+    compose_check_reply,
+    compose_scan_reply,
+    extract_address,
+    parse_allowed_chats,
+)
+from long_tail_scout.config import Config  # noqa: E402
+from long_tail_scout.errors import ScoutError  # noqa: E402
+from long_tail_scout.logging_util import Logger  # noqa: E402
+from long_tail_scout.models import (  # noqa: E402
+    OnChainVerification,
+    RuleResult,
+    ScoreResult,
+    TokenCandidate,
+)
+
+REPO = Path(__file__).resolve().parents[1]
+FIXTURES = REPO / "fixtures"
+TOKEN = "123456:FAKE-token-for-tests-only"
+SOLPUP_MINT = "SoLPupToken1111111111111111111111111111111"
+TRUMP_MINT = "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"
+CHAT = 4242
+OTHER_CHAT = 777
+
+
+def _config(report_dir: Path) -> Config:
+    return Config(
+        api_key=None,
+        key_kind="demo",
+        base_url="https://api.coingecko.com/api/v3",
+        network="solana",
+        interval_seconds=900,
+        report_dir=report_dir,
+        max_pools_per_scan=10,
+    )
+
+
+def _update(update_id, chat_id, text):
+    return {
+        "update_id": update_id,
+        "message": {"message_id": update_id, "chat": {"id": chat_id}, "text": text},
+    }
+
+
+class _FakeClock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+class _FakeTelegram:
+    """Scripted Bot API transport: (method, payload) -> dict. No network.
+
+    `script` is a list of getUpdates results (each a list of updates);
+    once exhausted, getUpdates returns an empty list. sendMessage calls
+    are recorded in `sent`.
+    """
+
+    def __init__(self, script=(), *, on_poll=None):
+        self.calls = []
+        self.sent = []
+        self._script = list(script)
+        self._on_poll = on_poll
+
+    def __call__(self, method, payload):
+        self.calls.append((method, payload))
+        if method == "sendMessage":
+            self.sent.append(payload)
+            return {"ok": True, "result": {"message_id": len(self.sent)}}
+        if method == "getUpdates":
+            if self._on_poll is not None:
+                self._on_poll()
+            updates = self._script.pop(0) if self._script else []
+            return {"ok": True, "result": updates}
+        raise AssertionError(f"unexpected method {method}")
+
+
+class _BotTestCase(unittest.TestCase):
+    def _bot(self, transport, *, allowed=None, cooldown=10.0, clock=None):
+        import tempfile
+
+        config = _config(Path(tempfile.mkdtemp()))
+        adapter = build_adapter("fixture", config, FIXTURES)
+        return TelegramBot(
+            adapter,
+            config,
+            bot_token=TOKEN,
+            transport=transport,
+            allowed_chats=allowed,
+            cooldown_seconds=cooldown,
+            clock=clock or _FakeClock(),
+            sleeper=lambda _s: None,
+        )
+
+    def _sent_texts(self, transport):
+        return [payload["text"] for payload in transport.sent]
+
+
+class ExtractAddressTests(unittest.TestCase):
+    def test_plain_address(self):
+        self.assertEqual(extract_address(SOLPUP_MINT), SOLPUP_MINT)
+        self.assertEqual(extract_address(TRUMP_MINT), TRUMP_MINT)
+
+    def test_address_inside_a_sentence(self):
+        text = f"hey, is this one safe? {SOLPUP_MINT} — saw it in a chat"
+        self.assertEqual(extract_address(text), SOLPUP_MINT)
+
+    def test_no_address(self):
+        self.assertIsNone(extract_address("hello scout, what is a hard flag?"))
+        self.assertIsNone(extract_address("too short: Abc123"))
+        # Base58 excludes 0, O, I and l — this string can never be an address.
+        self.assertIsNone(extract_address("0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl"))
+        self.assertIsNone(extract_address(""))
+
+
+class ComposeReplyTests(_BotTestCase):
+    def test_check_reply_traces_the_fixture_result(self):
+        import tempfile
+
+        config = _config(Path(tempfile.mkdtemp()))
+        adapter = build_adapter("fixture", config, FIXTURES)
+        candidate, score = check_candidate(adapter, SOLPUP_MINT)
+        reply = compose_check_reply(candidate, score)
+        self.assertIn("SolPup (SOLPUP) — PROMISING", reply)
+        self.assertIn("Score: 100.0 / 100", reply)
+        # Every rule's points appear in the compact fields summary.
+        for rule in score.rules:
+            self.assertIn(rule.title, reply)
+        self.assertIn("Holder concentration 25/25", reply)
+        self.assertIn("Full report fields:", reply)
+        # Fixture mode discloses the skipped on-chain read, never fakes it.
+        self.assertIn("unavailable — skipped in fixture mode", reply)
+        self.assertIn("Data provided by CoinGecko API", reply)
+
+    def test_check_reply_trump_figures_from_the_committed_sample(self):
+        # The exact figures of reports-established/trump-6p6xgHyF.md —
+        # this locks the worked example quoted in the tutorial.
+        def rule(rid, title, pts, mx, obs):
+            return RuleResult(rule_id=rid, title=title, points=pts,
+                              max_points=mx, observed=obs, explanation="", sources=[])
+
+        candidate = TokenCandidate(
+            token_address=TRUMP_MINT,
+            pool_address="3C5YE97HADPDxZehYq9Cis8AXr9aNyrUsczKzE1nDbW9",
+            name="OFFICIAL TRUMP",
+            symbol="TRUMP",
+            onchain=OnChainVerification(
+                mint_address=TRUMP_MINT, available=True,
+                endpoint="https://api.mainnet-beta.solana.com",
+                fetched_at="2026-12-03T14:10:57Z", slot=476999589,
+                mint_authority=None, freeze_authority=None, decimals=6,
+                supply_ui=999998715.59,
+            ),
+        )
+        score = ScoreResult(
+            total=65.0, verdict="AVOID",
+            hard_flags=[
+                "Single wallet holds 70.6% of supply (>= 50%): "
+                "one actor can end this market at will."
+            ],
+            rules=[
+                rule("holder_concentration", "Holder concentration", 0.0, 25, "x"),
+                rule("liquidity_depth", "Liquidity depth", 20.0, 20, "x"),
+                rule("liquidity_vs_valuation", "Liquidity vs valuation", 0.0, 10, "x"),
+                rule("turnover", "Volume / liquidity turnover", 15.0, 15, "x"),
+                rule("pool_age", "Pool age", 10.0, 10, "x"),
+                rule("flow_balance", "Buy/sell balance (24h)", 10.0, 10, "x"),
+                rule("price_stability", "Price stability (24h OHLCV)", 10.0, 10, "x"),
+            ],
+        )
+        reply = compose_check_reply(candidate, score)
+        self.assertIn("OFFICIAL TRUMP (TRUMP) — AVOID", reply)
+        self.assertIn("Score: 65.0 / 100", reply)
+        self.assertIn(
+            "Single wallet holds 70.6% of supply (>= 50%): "
+            "one actor can end this market at will.",
+            reply,
+        )
+        self.assertIn("mint revoked · freeze revoked", reply)
+        self.assertIn(
+            "Full report fields: Holder concentration 0/25 · Liquidity depth 20/20 · "
+            "Liquidity vs valuation 0/10 · Volume / liquidity turnover 15/15 · "
+            "Pool age 10/10 · Buy/sell balance (24h) 10/10 · "
+            "Price stability (24h OHLCV) 10/10",
+            reply,
+        )
+
+    def test_scan_reply_all_avoid_line(self):
+        def report(total):
+            candidate = TokenCandidate(
+                token_address="Mint", pool_address="Pool", name="T", symbol="T"
+            )
+            score = ScoreResult(total=total, verdict="AVOID", rules=[], hard_flags=[])
+            return type("R", (), {"candidate": candidate, "score": score})()
+
+        reply = compose_scan_reply(
+            [report(12.0), report(31.5)],
+            source_label="Newest Solana pools",
+            when="2026-12-03T13:42:22Z",
+        )
+        self.assertEqual(
+            reply, "Nothing worth reporting — all 2 came back AVOID, top score 31.5."
+        )
+
+
+class UpdateHandlingTests(_BotTestCase):
+    def test_start_and_help_send_the_welcome(self):
+        for command in ("/start", "/help"):
+            with self.subTest(command=command):
+                transport = _FakeTelegram()
+                bot = self._bot(transport)
+                bot.handle_update(_update(1, CHAT, command))
+                self.assertEqual(self._sent_texts(transport), [WELCOME_TEXT])
+                self.assertIn("paste", WELCOME_TEXT.lower())
+                self.assertIn(TRUMP_MINT, WELCOME_TEXT)
+                self.assertEqual(transport.sent[0]["chat_id"], CHAT)
+
+    def test_address_message_gets_the_verdict(self):
+        transport = _FakeTelegram()
+        bot = self._bot(transport)
+        bot.handle_update(_update(1, CHAT, SOLPUP_MINT))
+        texts = self._sent_texts(transport)
+        self.assertEqual(len(texts), 1)
+        self.assertIn("SolPup (SOLPUP) — PROMISING", texts[0])
+        self.assertIn("Score: 100.0 / 100", texts[0])
+
+    def test_unknown_address_gets_a_clean_error_not_a_crash(self):
+        transport = _FakeTelegram()
+        bot = self._bot(transport)
+        bot.handle_update(_update(1, CHAT, "UnknownToken111111111111111111111111111111"))
+        texts = self._sent_texts(transport)
+        self.assertEqual(len(texts), 1)
+        self.assertIn("couldn't audit that address", texts[0])
+        self.assertIn("not in the fixture pool sets", texts[0])
+
+    def test_unknown_text_and_unknown_command_redirect(self):
+        for text in ("what is a rug pull?", "/moon", "/startx"):
+            with self.subTest(text=text):
+                transport = _FakeTelegram()
+                bot = self._bot(transport)
+                bot.handle_update(_update(1, CHAT, text))
+                self.assertEqual(self._sent_texts(transport), [REDIRECT_TEXT])
+
+    def test_non_text_and_malformed_updates_are_ignored(self):
+        transport = _FakeTelegram()
+        bot = self._bot(transport)
+        for junk in (
+            None,
+            "not a dict",
+            {},
+            {"update_id": 1},
+            {"message": {"chat": {"id": CHAT}}},  # no text
+            {"message": {"chat": {}, "text": "/start"}},  # no chat id
+            {"message": {"chat": {"id": "not-a-number"}, "text": "/start"}},
+            {"edited_message": {"chat": {"id": CHAT}, "text": "/start"}},
+        ):
+            bot.handle_update(junk)  # must never raise
+        self.assertEqual(transport.sent, [])
+
+    def test_scan_command_replies_with_the_brief(self):
+        transport = _FakeTelegram()
+        bot = self._bot(transport)
+        bot.handle_update(_update(1, CHAT, "/scan"))
+        texts = self._sent_texts(transport)
+        self.assertEqual(len(texts), 1)
+        self.assertIn("Long Tail Scout — watch brief", texts[0])
+        self.assertIn("SolPup (SOLPUP) — 100.0", texts[0])
+        self.assertIn("Scanned 3 · 1 PROMISING · 1 WATCH · 1 AVOID", texts[0])
+
+
+class CooldownAndAllowlistTests(_BotTestCase):
+    def test_second_check_inside_the_cooldown_is_refused_politely(self):
+        clock = _FakeClock()
+        transport = _FakeTelegram()
+        bot = self._bot(transport, clock=clock)
+        bot.handle_update(_update(1, CHAT, SOLPUP_MINT))
+        bot.handle_update(_update(2, CHAT, SOLPUP_MINT))
+        texts = self._sent_texts(transport)
+        self.assertEqual(len(texts), 2)
+        self.assertIn("PROMISING", texts[0])
+        self.assertIn("One request at a time", texts[1])
+        # After the window, the same chat is served again.
+        clock.advance(11)
+        bot.handle_update(_update(3, CHAT, SOLPUP_MINT))
+        texts = self._sent_texts(transport)
+        self.assertEqual(len(texts), 3)
+        self.assertIn("PROMISING", texts[2])
+
+    def test_cooldown_is_per_chat(self):
+        clock = _FakeClock()
+        transport = _FakeTelegram()
+        bot = self._bot(transport, clock=clock)
+        bot.handle_update(_update(1, CHAT, SOLPUP_MINT))
+        bot.handle_update(_update(2, OTHER_CHAT, SOLPUP_MINT))
+        texts = self._sent_texts(transport)
+        self.assertEqual(len(texts), 2)
+        self.assertTrue(all("PROMISING" in t for t in texts))
+
+    def test_allowlist_rejects_strangers_silently(self):
+        transport = _FakeTelegram()
+        bot = self._bot(transport, allowed={CHAT})
+        bot.handle_update(_update(1, OTHER_CHAT, "/start"))
+        bot.handle_update(_update(2, OTHER_CHAT, SOLPUP_MINT))
+        self.assertEqual(transport.sent, [])  # not even a refusal leaks out
+        bot.handle_update(_update(3, CHAT, "/start"))
+        self.assertEqual(self._sent_texts(transport), [WELCOME_TEXT])
+
+    def test_parse_allowed_chats(self):
+        self.assertIsNone(parse_allowed_chats(None))
+        self.assertIsNone(parse_allowed_chats(""))
+        self.assertIsNone(parse_allowed_chats("   "))
+        self.assertEqual(parse_allowed_chats("123, -456 ,789"), {123, -456, 789})
+        with self.assertRaises(ScoutError):
+            parse_allowed_chats("123,abc")
+
+
+class PollingTests(_BotTestCase):
+    def test_poll_once_advances_offset_and_isolates_poison(self):
+        script = [[
+            {"update_id": 10},  # no message at all
+            "totally malformed",
+            _update(11, CHAT, "/start"),
+            {"update_id": 12, "message": {"chat": {"id": CHAT}, "text": 5}},
+        ]]
+        transport = _FakeTelegram(script=script)
+        bot = self._bot(transport)
+        seen = bot.poll_once()  # must not raise on any of the above
+        self.assertEqual(seen, 4)
+        self.assertEqual(self._sent_texts(transport), [WELCOME_TEXT])
+        # The next poll asks only for updates after the last one seen.
+        bot.poll_once()
+        get_updates = [p for m, p in transport.calls if m == "getUpdates"]
+        self.assertEqual(get_updates[-1]["offset"], 13)
+        self.assertEqual(get_updates[-1]["timeout"], 25)
+
+    def test_poll_failure_raises_boterror_for_the_run_loop(self):
+        def broken(method, payload):
+            raise RuntimeError("network is down")
+
+        bot = self._bot(broken)
+        with self.assertRaises(BotError):
+            bot.poll_once()
+
+    def test_run_loop_survives_poll_failures_and_stops_cleanly(self):
+        attempts = {"n": 0}
+        holder = {}
+
+        def flaky(method, payload):
+            if method == "sendMessage":
+                return {"ok": True, "result": {}}
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise RuntimeError("still down")
+            holder["bot"].stop()
+            return {"ok": True, "result": []}
+
+        stream = io.StringIO()
+        bot = self._bot(flaky)
+        holder["bot"] = bot
+        with mock.patch.object(bot_module, "LOGGER", Logger(stream)):
+            self.assertEqual(bot.run(), 0)
+        logged = stream.getvalue()
+        self.assertIn("bot_started", logged)
+        self.assertIn("bot_poll_failed", logged)  # failures logged, loop lived
+        self.assertIn("bot_stopped", logged)
+        self.assertGreaterEqual(attempts["n"], 3)
+
+    def test_token_never_reaches_the_logs(self):
+        leaky_url = f"https://api.telegram.org/bot{TOKEN}/getUpdates"
+
+        def leaky(method, payload):
+            raise RuntimeError(f"POST {leaky_url} failed")
+
+        holder = {}
+
+        def leaky_then_stop(method, payload):
+            if method == "sendMessage":
+                return {"ok": True, "result": {}}
+            holder["bot"].stop()
+            raise RuntimeError(f"POST {leaky_url} failed")
+
+        stream = io.StringIO()
+        bot = self._bot(leaky)
+        holder["bot"] = bot
+        with mock.patch.object(bot_module, "LOGGER", Logger(stream)):
+            self.assertFalse(bot.send_message(CHAT, "hello"))
+        self.assertNotIn(TOKEN, stream.getvalue())
+        self.assertIn("***", stream.getvalue())
+
+        stream = io.StringIO()
+        bot = self._bot(leaky_then_stop)
+        holder["bot"] = bot
+        with mock.patch.object(bot_module, "LOGGER", Logger(stream)):
+            self.assertEqual(bot.run(), 0)
+        self.assertNotIn(TOKEN, stream.getvalue())
+
+
+class BuildBotTests(_BotTestCase):
+    def test_missing_token_is_a_clean_config_error(self):
+        import tempfile
+
+        config = _config(Path(tempfile.mkdtemp()))
+        adapter = build_adapter("fixture", config, FIXTURES)
+        with self.assertRaises(ScoutError) as ctx:
+            build_bot(adapter, config, transport=lambda m, p: {"ok": True}, environ={})
+        self.assertIn("SCOUT_TELEGRAM_BOT_TOKEN", str(ctx.exception))
+
+    def test_build_bot_reads_token_and_allowlist(self):
+        import tempfile
+
+        config = _config(Path(tempfile.mkdtemp()))
+        adapter = build_adapter("fixture", config, FIXTURES)
+        bot = build_bot(
+            adapter,
+            config,
+            transport=lambda m, p: {"ok": True},
+            environ={
+                "SCOUT_TELEGRAM_BOT_TOKEN": TOKEN,
+                "SCOUT_TELEGRAM_ALLOWED_CHATS": "111,-222",
+            },
+        )
+        self.assertIsInstance(bot, TelegramBot)
+        # Behavioural proof of the allowlist: 111 is served, 333 is not.
+        transport = _FakeTelegram()
+        bot = build_bot(
+            adapter,
+            config,
+            transport=transport,
+            environ={
+                "SCOUT_TELEGRAM_BOT_TOKEN": TOKEN,
+                "SCOUT_TELEGRAM_ALLOWED_CHATS": "111",
+            },
+        )
+        bot.handle_update(_update(1, 333, "/start"))
+        self.assertEqual(transport.sent, [])
+        bot.handle_update(_update(2, 111, "/start"))
+        self.assertEqual(len(transport.sent), 1)
+
+    def test_cli_bot_without_token_exits_2(self):
+        env = {k: v for k, v in os.environ.items() if k != "SCOUT_TELEGRAM_BOT_TOKEN"}
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "scout.py"), "bot", "--mode", "fixture"],
+            capture_output=True, text=True, cwd=REPO, timeout=60, env=env,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("SCOUT_TELEGRAM_BOT_TOKEN", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_fixture_bot_end_to_end_over_scripted_transport(self):
+        # The documented offline demo path: fixture adapter + injected
+        # transport, driven through the real polling loop.
+        holder = {}
+        script = [[_update(1, CHAT, "/start"), _update(2, CHAT, SOLPUP_MINT)]]
+
+        def on_poll():
+            if holder.get("polled"):
+                holder["bot"].stop()
+            holder["polled"] = True
+
+        transport = _FakeTelegram(script=script, on_poll=on_poll)
+        bot = self._bot(transport)
+        holder["bot"] = bot
+        self.assertEqual(bot.run(), 0)
+        texts = self._sent_texts(transport)
+        self.assertEqual(len(texts), 2)
+        self.assertEqual(texts[0], WELCOME_TEXT)
+        self.assertIn("SolPup (SOLPUP) — PROMISING", texts[1])
+        # Payloads are plain text (no parse_mode) with previews disabled,
+        # exactly like notify's briefs.
+        for payload in transport.sent:
+            self.assertNotIn("parse_mode", payload)
+            self.assertTrue(payload["disable_web_page_preview"])
+            self.assertLessEqual(len(payload["text"]), 4096)
+
+
+if __name__ == "__main__":
+    unittest.main()
