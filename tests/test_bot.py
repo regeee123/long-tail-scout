@@ -154,13 +154,27 @@ class ComposeReplyTests(_BotTestCase):
         reply = compose_check_reply(candidate, score)
         self.assertIn("SolPup (SOLPUP) — PROMISING", reply)
         self.assertIn("Score: 100.0 / 100", reply)
-        # Every rule's points appear in the compact fields summary.
-        for rule in score.rules:
-            self.assertIn(rule.title, reply)
-        self.assertIn("Holder concentration 25/25", reply)
-        self.assertIn("Full report fields:", reply)
+        # SOLPUP scores full points on every rule, so the bottom line
+        # says exactly that — no strongest/weakest theatre, no caution.
+        self.assertIn(
+            "📌 Intinya: Semua aturan meraih poin penuh — "
+            "tidak ada sisi lemah yang menonjol.",
+            reply,
+        )
+        self.assertNotIn("Catatan:", reply)
+        # The points summary uses the short plain labels, not rule titles.
+        self.assertIn(
+            "Rincian poin: Holder 25/25 · Likuiditas 20/20 · "
+            "Likuiditas vs valuasi 10/10 · Aktivitas volume 15/15 · "
+            "Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 10/10",
+            reply,
+        )
+        # The old incoherent lines are gone from bot replies.
+        self.assertNotIn("Top signal", reply)
+        self.assertNotIn("Why:", reply)
+        self.assertNotIn("Full report fields:", reply)
         # Fixture mode discloses the skipped on-chain read, never fakes it.
-        self.assertIn("unavailable — skipped in fixture mode", reply)
+        self.assertIn("tidak tersedia — skipped in fixture mode", reply)
         self.assertIn("Data provided by CoinGecko API", reply)
 
     def test_check_reply_trump_figures_from_the_committed_sample(self):
@@ -207,12 +221,85 @@ class ComposeReplyTests(_BotTestCase):
             "one actor can end this market at will.",
             reply,
         )
+        # Hard flags are the headline: the nuance lines step aside.
+        self.assertNotIn("📌 Intinya:", reply)
+        self.assertNotIn("Paling kuat", reply)
+        self.assertNotIn("Paling lemah", reply)
+        self.assertNotIn("Top signal", reply)
         self.assertIn("mint revoked · freeze revoked", reply)
         self.assertIn(
-            "Full report fields: Holder concentration 0/25 · Liquidity depth 20/20 · "
-            "Liquidity vs valuation 0/10 · Volume / liquidity turnover 15/15 · "
-            "Pool age 10/10 · Buy/sell balance (24h) 10/10 · "
-            "Price stability (24h OHLCV) 10/10",
+            "Rincian poin: Holder 0/25 · Likuiditas 20/20 · "
+            "Likuiditas vs valuasi 0/10 · Aktivitas volume 15/15 · "
+            "Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 10/10",
+            reply,
+        )
+
+    def test_check_reply_promising_with_a_zero_rule_warns_plainly(self):
+        # Regression: the owner's live STONK check (73.2 PROMISING).
+        # The old format headlined the WEAKEST rule — a manufactured-
+        # volume warning that scored 0/15 — as the "Top signal" under a
+        # green verdict. The reply must now name it as the weakest rule
+        # and carry the explicit caution line.
+        def rule(rid, title, pts, mx, obs):
+            return RuleResult(rule_id=rid, title=title, points=pts,
+                              max_points=mx, observed=obs, explanation="", sources=[])
+
+        candidate = TokenCandidate(
+            token_address="6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx",
+            pool_address="Pool", name="STONK", symbol="STONK",
+            onchain=OnChainVerification(
+                mint_address="6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx",
+                available=True, endpoint="https://api.mainnet-beta.solana.com",
+                fetched_at="2026-12-03T15:12:00Z", slot=477000000,
+                mint_authority=None, freeze_authority=None, decimals=9,
+                supply_ui=999_000_000.0,
+            ),
+        )
+        turnover_observed = (
+            "24h volume $10,795,886 = 18.76x the reserve; extreme churn "
+            "relative to depth: consistent with manufactured volume"
+        )
+        score = ScoreResult(
+            total=73.2, verdict="PROMISING", hard_flags=[],
+            rules=[
+                rule("holder_concentration", "Holder concentration", 25.0, 25,
+                     "top-10 holders control 18.0% of supply; largest wallet 4.0%"),
+                rule("liquidity_depth", "Liquidity depth", 20.0, 20,
+                     "pool reserve $575,000"),
+                rule("liquidity_vs_valuation", "Liquidity vs valuation", 0.3, 10,
+                     "reserve is 0.30% of FDV"),
+                rule("turnover", "Volume / liquidity turnover", 0.0, 15,
+                     turnover_observed),
+                rule("pool_age", "Pool age", 10.0, 10, "pool age 400.0 hours"),
+                rule("buy_sell_balance", "Buy/sell balance (24h)", 10.0, 10,
+                     "5,100 buys vs 4,900 sells (51% buys)"),
+                rule("price_stability", "Price stability (24h OHLCV)", 7.9, 10,
+                     "price is 21.0% below its 24h peak"),
+            ],
+        )
+        reply = compose_check_reply(candidate, score)
+        self.assertIn("🟢 STONK (STONK) — PROMISING", reply)
+        self.assertIn("Score: 73.2 / 100", reply)
+        # The warning is labelled weakest — with its full text — and is
+        # never again dressed up as the headline signal of a green verdict.
+        self.assertIn(f"⚠️ Paling lemah: Aktivitas volume — {turnover_observed}", reply)
+        self.assertNotIn("Top signal", reply)
+        self.assertIn("💪 Paling kuat: Holder —", reply)
+        # The bottom line names both ends, strongest first.
+        self.assertIn("📌 Intinya: Terkuat di Holder:", reply)
+        self.assertIn("Terlemah di Aktivitas volume:", reply)
+        # Both sub-20% rules are named in the caution line, worst first.
+        self.assertIn(
+            "⚠️ Catatan: verdict tetap PROMISING dari total skor, tapi ada "
+            "aturan yang jeblok — Aktivitas volume 0/15, "
+            "Likuiditas vs valuasi 0.3/10. Baca sebelum percaya.",
+            reply,
+        )
+        self.assertIn("mint revoked · freeze revoked", reply)
+        self.assertIn(
+            "Rincian poin: Holder 25/25 · Likuiditas 20/20 · "
+            "Likuiditas vs valuasi 0.3/10 · Aktivitas volume 0/15 · "
+            "Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 7.9/10",
             reply,
         )
 
@@ -230,8 +317,11 @@ class ComposeReplyTests(_BotTestCase):
             when="2026-12-03T13:42:22Z",
         )
         self.assertEqual(
-            reply, "Nothing worth reporting — all 2 came back AVOID, top score 31.5."
+            reply,
+            "Tidak ada yang layak dilaporkan — semua 2 token kembali AVOID, "
+            "skor tertinggi 31.5.",
         )
+        self.assertNotIn("Top signal", reply)
 
 
 class UpdateHandlingTests(_BotTestCase):
@@ -242,7 +332,7 @@ class UpdateHandlingTests(_BotTestCase):
                 bot = self._bot(transport)
                 bot.handle_update(_update(1, CHAT, command))
                 self.assertEqual(self._sent_texts(transport), [WELCOME_TEXT])
-                self.assertIn("paste", WELCOME_TEXT.lower())
+                self.assertIn("tempel", WELCOME_TEXT.lower())
                 self.assertIn(TRUMP_MINT, WELCOME_TEXT)
                 self.assertEqual(transport.sent[0]["chat_id"], CHAT)
 
@@ -261,7 +351,7 @@ class UpdateHandlingTests(_BotTestCase):
         bot.handle_update(_update(1, CHAT, "UnknownToken111111111111111111111111111111"))
         texts = self._sent_texts(transport)
         self.assertEqual(len(texts), 1)
-        self.assertIn("couldn't audit that address", texts[0])
+        self.assertIn("tidak bisa saya audit", texts[0])
         self.assertIn("not in the fixture pool sets", texts[0])
 
     def test_unknown_text_and_unknown_command_redirect(self):
@@ -309,7 +399,7 @@ class CooldownAndAllowlistTests(_BotTestCase):
         texts = self._sent_texts(transport)
         self.assertEqual(len(texts), 2)
         self.assertIn("PROMISING", texts[0])
-        self.assertIn("One request at a time", texts[1])
+        self.assertIn("Satu-satu dulu", texts[1])
         # After the window, the same chat is served again.
         clock.advance(11)
         bot.handle_update(_update(3, CHAT, SOLPUP_MINT))

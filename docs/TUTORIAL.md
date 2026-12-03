@@ -406,8 +406,11 @@ runs the Scout as a Telegram bot, using it is just a chat.
    to try.
 2. Paste any Solana token mint (or pool) address — bare, or inside a
    sentence; the bot finds the address in your message.
-3. Read the verdict that comes back: score, why, hard flags, the
-   on-chain line, and the per-rule points in one compact summary.
+3. Read the verdict that comes back: score, a plain-language bottom
+   line, hard flags, the on-chain line, and the per-rule points in one
+   compact summary. Replies are in Indonesian (the bot's audience);
+   the scoring engine's rule observations are quoted exactly as the
+   engine writes them.
 
 `/scan` runs a fresh newest-pools scan and answers with the same brief
 watch mode posts (§7). Anything that isn't an address or a known
@@ -425,17 +428,24 @@ as the market moves) — the reply is:
 ```
 🔴 OFFICIAL TRUMP (TRUMP) — AVOID
 Score: 65.0 / 100
-Why: Score 65.0/100, but capped at AVOID by 1 hard flag(s) — a hard flag overrides points.
 ⛔ Hard flags:
 • Single wallet holds 70.6% of supply (>= 50%): one actor can end this market at will.
 ⛓ On-chain (Solana RPC): mint revoked · freeze revoked
-Full report fields: Holder concentration 0/25 · Liquidity depth 20/20 · Liquidity vs valuation 0/10 · Volume / liquidity turnover 15/15 · Pool age 10/10 · Buy/sell balance (24h) 10/10 · Price stability (24h OHLCV) 10/10
+Rincian poin: Holder 0/25 · Likuiditas 20/20 · Likuiditas vs valuasi 0/10 · Aktivitas volume 15/15 · Umur pool 10/10 · Beli vs jual 10/10 · Stabilitas harga 10/10
 Data provided by CoinGecko API. Automated research, not financial advice.
 ```
 
 The same verdict, the same flag, the same receipts as the full report
-— compressed to a chat message. The "Full report fields" line is the
-whole scoring breakdown, rule by rule.
+— compressed to a chat message. The "Rincian poin" (points breakdown)
+line is the whole scoring breakdown, rule by rule, under short plain
+labels. When a token carries hard flags, the flags are the headline
+and nothing competes with them. Without flags, the reply instead
+leads with 📌 Intinya — a bottom line naming the strongest and the
+weakest rule, each with its own observed value — followed by the two
+rules spelled out (💪 Paling kuat / ⚠️ Paling lemah), and, whenever a
+PROMISING verdict hides a rule scoring under 20% of its maximum, an
+explicit ⚠️ Catatan caution naming those rules: a green total must
+never dress a warning-shaped zero up as good news.
 
 ### As an operator: putting a bot online
 
@@ -470,7 +480,7 @@ needed — and shuts down cleanly on SIGTERM. The same token also powers
 watch-mode briefs (§7) if you set `SCOUT_TELEGRAM_CHAT_ID`. Offline,
 `python3 scout.py bot --mode fixture` runs the identical bot logic
 against the synthetic fixture data — that is how it is tested — and
-the on-chain line then honestly reads "unavailable — skipped in
+the on-chain line then honestly reads "tidak tersedia — skipped in
 fixture mode".
 
 ## 10. Configuration reference

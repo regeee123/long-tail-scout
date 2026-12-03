@@ -52,30 +52,31 @@ from .agent import SOURCE_LABELS, SOURCE_NEW, _Stopper, check_candidate, run_sca
 from .config import Config
 from .errors import ScoutError
 from .logging_util import LOGGER
-from .models import ScoreResult, TokenCandidate
+from .models import RuleResult, ScoreResult, TokenCandidate
 from .notify import API_BASE, TELEGRAM_MAX_CHARS, Transport, compose_brief
-from .report import VERDICT_EMOJI, top_signal, verdict_reason
+from .report import VERDICT_EMOJI
+from .scoring import VERDICT_PROMISING
 
 # ---------------------------------------------------------------------------
 # User-facing texts (plain language; the bot is the no-install surface)
 # ---------------------------------------------------------------------------
 
-WELCOME_TEXT = """🔍 Long Tail Scout — Solana token due diligence, in chat.
+WELCOME_TEXT = """🔍 Long Tail Scout — audit token Solana, langsung di chat.
 
-Send me any Solana token mint (or pool) address and I will audit it on the spot: a 0–100 score from seven published rules, any hard flags, and a direct on-chain check of the mint (who can print more of it, who can freeze wallets).
+Kirimkan alamat mint (atau pool) token Solana apa pun, dan saya akan mengauditnya saat itu juga: skor 0–100 dari tujuh aturan yang diterbitkan terbuka, hard flag apa pun, plus cek on-chain langsung ke mint-nya (siapa yang masih bisa mencetak token baru, siapa yang bisa membekukan wallet).
 
-Try it — paste this address (the OFFICIAL TRUMP mint):
+Coba langsung — tempel alamat ini (mint OFFICIAL TRUMP):
 6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN
 
-Commands:
-• /scan — audit the newest Solana pools right now
-• /help — this message
+Perintah:
+• /scan — audit pool Solana terbaru sekarang juga
+• /help — pesan ini
 
-Every number comes from the CoinGecko API or the Solana chain itself — no estimates, no black box. Automated research, not financial advice."""
+Semua angka berasal dari CoinGecko API atau rantai Solana itu sendiri — tanpa tebakan, tanpa kotak hitam. Riset otomatis, bukan saran keuangan."""
 
 REDIRECT_TEXT = (
-    "Send me a Solana token mint or pool address and I'll audit it — "
-    "or /scan for the newest pools, /help for how this works."
+    "Kirimkan alamat mint atau pool token Solana, nanti saya audit — "
+    "atau /scan untuk pool terbaru, /help untuk cara pakainya."
 )
 
 # Base58 alphabet (no 0, O, I, l); Solana addresses are 32–44 chars.
@@ -108,37 +109,135 @@ def _fmt_points(value: float) -> str:
     return text[:-2] if text.endswith(".0") else text
 
 
+# Short plain labels for the seven rules — chat surface only. The full
+# reports keep the engine's rule titles; a chat reply has no room for
+# "Volume / liquidity turnover" repeated four times. Keyed by the
+# engine's rule title, falling back to the title itself for any rule
+# this map does not know.
+RULE_SHORT_LABELS = {
+    "Holder concentration": "Holder",
+    "Liquidity depth": "Likuiditas",
+    "Liquidity vs valuation": "Likuiditas vs valuasi",
+    "Volume / liquidity turnover": "Aktivitas volume",
+    "Pool age": "Umur pool",
+    "Buy/sell balance (24h)": "Beli vs jual",
+    "Price stability (24h OHLCV)": "Stabilitas harga",
+}
+
+# A PROMISING verdict with a rule under this fraction of its maximum
+# gets an explicit caution line: the total cleared the bar, but part
+# of the picture scored (nearly) nothing and must not be glossed over.
+_CAUTION_FRACTION = 0.20
+
+
+def _short_label(rule: RuleResult) -> str:
+    return RULE_SHORT_LABELS.get(rule.title, rule.title)
+
+
+def _fraction(rule: RuleResult) -> float:
+    return rule.points / rule.max_points
+
+
+def _first_clause(text: str) -> str:
+    """An observation trimmed to its first sentence or clause.
+
+    The bottom line quotes the start of the engine's observation; the
+    💪/⚠️ lines below it carry the full text, so nothing is lost.
+    """
+    text = " ".join((text or "").split())
+    cut = len(text)
+    for sep in (". ", "; "):
+        idx = text.find(sep)
+        if 0 < idx < cut:
+            cut = idx
+    return text[:cut].rstrip(".")
+
+
+def _nuance_lines(score: ScoreResult) -> list[str]:
+    """Bottom line + strongest/weakest lines for a flag-free verdict.
+
+    Composed only from this token's own rule results: the strongest
+    and weakest rules by fraction of their maximum, their short
+    labels, and their own observation strings. No boilerplate "why"
+    and no single "top signal" — a warning-shaped weakest rule is
+    labelled weakest, never dressed up as the headline signal of a
+    green verdict.
+    """
+    scored = [r for r in score.rules if r.max_points > 0]
+    if not scored:
+        return []
+    strongest = max(scored, key=_fraction)
+    weakest = min(scored, key=_fraction)
+    strong_frac = _fraction(strongest)
+    weak_frac = _fraction(weakest)
+    lines: list[str] = []
+    if strong_frac == weak_frac:
+        # One rule at every rank: there is no strong or weak side to name.
+        if strong_frac >= 1.0:
+            bottom = "Semua aturan meraih poin penuh — tidak ada sisi lemah yang menonjol."
+        elif strong_frac <= 0.0:
+            bottom = "Semua aturan bernilai nol — tidak ada sisi kuat yang bisa dipegang."
+        else:
+            bottom = (
+                f"Semua aturan setara di {strong_frac * 100:.0f}% dari poin "
+                "maksimumnya — tidak ada yang menonjol kuat atau lemah."
+            )
+        lines.append(f"📌 Intinya: {bottom}")
+    else:
+        lines.append(
+            "📌 Intinya: "
+            f"Terkuat di {_short_label(strongest)}: {_first_clause(strongest.observed)}. "
+            f"Terlemah di {_short_label(weakest)}: {_first_clause(weakest.observed)}."
+        )
+        lines.append(f"💪 Paling kuat: {_short_label(strongest)} — {strongest.observed}")
+        lines.append(f"⚠️ Paling lemah: {_short_label(weakest)} — {weakest.observed}")
+    if score.verdict == VERDICT_PROMISING:
+        weak = sorted(
+            (r for r in scored if _fraction(r) < _CAUTION_FRACTION),
+            key=_fraction,
+        )
+        if weak:
+            detail = ", ".join(
+                f"{_short_label(r)} {_fmt_points(r.points)}/{r.max_points:.0f}" for r in weak
+            )
+            lines.append(
+                "⚠️ Catatan: verdict tetap PROMISING dari total skor, tapi ada "
+                f"aturan yang jeblok — {detail}. Baca sebelum percaya."
+            )
+    return lines
+
+
 def compose_check_reply(candidate: TokenCandidate, score: ScoreResult) -> str:
     """The verdict message for one checked token.
 
     Every figure is read from the check result itself (the same
     candidate/score pair the CLI and MCP surfaces render): the total,
-    the verbatim hard flags, the top signal, the on-chain badge, and a
-    compact per-rule points summary as the "full report fields".
+    the verbatim hard flags, the strongest/weakest rules, the on-chain
+    badge, and a compact per-rule points summary ("Rincian poin").
+    Hard flags replace the nuance lines entirely — when a flag fired,
+    the flag IS the bottom line. Framing text is Indonesian (the bot's
+    audience); the engine's rule observations are quoted as written.
     """
     lines = [
         f"{VERDICT_EMOJI[score.verdict]} {candidate.name} ({candidate.symbol}) — {score.verdict}",
         f"Score: {score.total:.1f} / 100",
-        f"Why: {verdict_reason(score)}",
     ]
     if score.hard_flags:
         lines.append("⛔ Hard flags:")
         lines += [f"• {flag}" for flag in score.hard_flags]
     else:
-        signal = top_signal(score)
-        if signal:
-            lines.append(f"Top signal: {signal}")
+        lines += _nuance_lines(score)
     oc = candidate.onchain
     if oc is not None:
         if oc.available:
             lines.append(f"⛓ On-chain (Solana RPC): {oc.index_badge()}")
         else:
-            lines.append(f"⛓ On-chain (Solana RPC): unavailable — {oc.error}")
+            lines.append(f"⛓ On-chain (Solana RPC): tidak tersedia — {oc.error}")
     fields = " · ".join(
-        f"{rule.title} {_fmt_points(rule.points)}/{rule.max_points:.0f}"
+        f"{_short_label(rule)} {_fmt_points(rule.points)}/{rule.max_points:.0f}"
         for rule in score.rules
     )
-    lines.append(f"Full report fields: {fields}")
+    lines.append(f"Rincian poin: {fields}")
     lines.append("Data provided by CoinGecko API. Automated research, not financial advice.")
     return "\n".join(lines)
 
@@ -158,13 +257,13 @@ def compose_scan_reply(
         return brief
     if not reports:
         return (
-            "The scan came back empty — no pools to audit right now. "
-            "Try /scan again in a bit."
+            "Scan-nya kosong — belum ada pool untuk diaudit sekarang. "
+            "Coba /scan lagi nanti."
         )
     top = max(report.score.total for report in reports)
     return (
-        f"Nothing worth reporting — all {len(reports)} came back AVOID, "
-        f"top score {top:.1f}."
+        f"Tidak ada yang layak dilaporkan — semua {len(reports)} token "
+        f"kembali AVOID, skor tertinggi {top:.1f}."
     )
 
 
@@ -461,15 +560,15 @@ class TelegramBot:
         if wait is not None:
             self.send_message(
                 chat_id,
-                f"⏳ One request at a time — I run one check every "
-                f"{self._cooldown:.0f}s per chat. Try again in {wait:.0f}s.",
+                f"⏳ Satu-satu dulu — satu pemeriksaan tiap "
+                f"{self._cooldown:.0f} detik per chat. Coba lagi dalam {wait:.0f} detik.",
             )
             return
         try:
             candidate, score = check_candidate(self._adapter, address)
         except ScoutError as exc:
             self.send_message(
-                chat_id, f"⚠️ I couldn't audit that address: {self._api.redact(str(exc))}"
+                chat_id, f"⚠️ Alamat itu tidak bisa saya audit: {self._api.redact(str(exc))}"
             )
             return
         except Exception as exc:  # the core promises isolation, but never trust it
@@ -478,7 +577,7 @@ class TelegramBot:
                 error=self._api.redact(f"{type(exc).__name__}: {exc}"),
             )
             self.send_message(
-                chat_id, "⚠️ Something went wrong auditing that address — please try again."
+                chat_id, "⚠️ Ada yang salah saat mengaudit alamat itu — coba lagi ya."
             )
             return
         self.send_message(chat_id, compose_check_reply(candidate, score))
@@ -488,8 +587,8 @@ class TelegramBot:
         if wait is not None:
             self.send_message(
                 chat_id,
-                f"⏳ One request at a time — I run one check every "
-                f"{self._cooldown:.0f}s per chat. Try again in {wait:.0f}s.",
+                f"⏳ Satu-satu dulu — satu pemeriksaan tiap "
+                f"{self._cooldown:.0f} detik per chat. Coba lagi dalam {wait:.0f} detik.",
             )
             return
         # Like the MCP server, a bot scan writes its report files to a
@@ -505,7 +604,7 @@ class TelegramBot:
                 error=self._api.redact(f"{type(exc).__name__}: {exc}"),
             )
             self.send_message(
-                chat_id, "⚠️ The scan failed this time — please try again shortly."
+                chat_id, "⚠️ Scan kali ini gagal — coba lagi sebentar lagi."
             )
             return
         self.send_message(
